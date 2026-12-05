@@ -147,25 +147,46 @@ button { font: inherit; cursor: pointer; }
 .roles-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 20px; }
 .role {
   position: relative; text-align: left; display: flex; flex-direction: column; justify-content: space-between; gap: 40px;
-  min-height: 340px; padding: clamp(24px, 3vw, 40px); border: 2px solid var(--ink); border-radius: var(--r);
+  min-width: 0; min-height: 340px; padding: clamp(24px, 3vw, 40px); border: 2px solid var(--ink); border-radius: var(--r);
   background: var(--white); color: var(--ink); overflow: hidden; isolation: isolate;
   transition: transform .4s var(--ease), box-shadow .4s var(--ease);
 }
 .role:hover { transform: translateY(-6px); box-shadow: 0 30px 60px -28px rgba(17,17,17,0.5); }
-#rolesGrid .role:nth-child(1) { grid-column: span 7; background: var(--red); border-color: var(--red); color: var(--white); }
-#rolesGrid .role:nth-child(2) { grid-column: span 5; }
-#rolesGrid .role:nth-child(3) { grid-column: span 4; background: var(--gray-1); border-color: var(--gray-1); }
-#rolesGrid .role:nth-child(4) { grid-column: span 4; background: var(--ink); border-color: var(--ink); color: var(--white); }
-#rolesGrid .role:nth-child(5) { grid-column: span 4; }
-#rolesGrid .role:nth-child(6) { grid-column: span 5; background: var(--yellow); border-color: var(--yellow); }
-#rolesGrid .role:nth-child(7) { grid-column: span 7; background: var(--gray-1); border-color: var(--gray-1); }
+#rolesGrid .role:nth-child(12n + 1),
+#rolesGrid .role:nth-child(12n + 8) { background: var(--red); border-color: var(--red); color: var(--white); }
+#rolesGrid .role:nth-child(12n + 3),
+#rolesGrid .role:nth-child(12n + 7),
+#rolesGrid .role:nth-child(12n + 10) { background: var(--gray-1); border-color: var(--gray-1); }
+#rolesGrid .role:nth-child(12n + 4),
+#rolesGrid .role:nth-child(12n + 11) { background: var(--ink); border-color: var(--ink); color: var(--white); }
+#rolesGrid .role:nth-child(12n + 6) { background: var(--yellow); border-color: var(--yellow); }
+@media (min-width: 901px) {
+  #rolesGrid .role { grid-column: span 6; }
+  #rolesGrid .role:nth-child(12n + 1),
+  #rolesGrid .role:nth-child(12n + 7) { grid-column: span 7; }
+  #rolesGrid .role:nth-child(12n + 2),
+  #rolesGrid .role:nth-child(12n + 6) { grid-column: span 5; }
+  #rolesGrid .role:nth-child(12n + 3),
+  #rolesGrid .role:nth-child(12n + 4),
+  #rolesGrid .role:nth-child(12n + 5),
+  #rolesGrid .role:nth-child(12n + 8),
+  #rolesGrid .role:nth-child(12n + 9),
+  #rolesGrid .role:nth-child(12n + 10) { grid-column: span 4; }
+  #rolesGrid .role:nth-child(12n + 1):last-child,
+  #rolesGrid .role:nth-child(12n + 3):last-child,
+  #rolesGrid .role:nth-child(12n + 6):last-child,
+  #rolesGrid .role:nth-child(12n + 8):last-child,
+  #rolesGrid .role:nth-child(12n + 11):last-child { grid-column: span 12; min-height: 280px; }
+  #rolesGrid .role:nth-child(12n + 4):last-child,
+  #rolesGrid .role:nth-child(12n + 9):last-child { grid-column: span 8; }
+}
 .soon-title { font-size: 1.125rem; font-weight: 700; margin: 56px 0 16px; }
 .soon-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
 .role-soon { min-height: 280px; border-style: dashed; background: var(--white); }
 .role-soon h3 { font-size: 1.125rem; }
 .role-soon .role-ico { font-size: 2rem; color: var(--red); }
 .role-ico { font-size: 2.5rem; line-height: 1; }
-.role-fn { font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; opacity: .75; margin-bottom: 8px; }
+.role-fn { display: block; font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; opacity: .75; margin-bottom: 8px; }
 .role h3 { font-size: clamp(1.5rem, 2.6vw, 2.25rem); font-weight: 800; line-height: 1.1; letter-spacing: -0.02em; margin-bottom: 12px; }
 .role p { max-width: 38ch; opacity: .9; }
 .role-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
@@ -305,7 +326,7 @@ dialog.story::backdrop { background: rgba(17,17,17,0.6); backdrop-filter: blur(3
   .hero-stat { left: -4%; }
   .stats-grid { grid-template-columns: 1fr 1fr; }
   .roles-grid { grid-template-columns: 1fr; }
-  #rolesGrid .role:nth-child(n) { grid-column: auto; min-height: 280px; }
+  #rolesGrid .role { grid-column: auto; min-height: 280px; }
   .acc { flex-direction: column; height: auto; }
   .acc-item { flex: none; min-height: 84px; justify-content: flex-start; padding: 24px 24px 24px 72px; }
   .acc-item i { top: 22px; }
@@ -758,13 +779,6 @@ dialog.story::backdrop { background: rgba(17,17,17,0.6); backdrop-filter: blur(3
 .iv3 { aspect-ratio: 3 / 4; border-radius: var(--r-md); margin-top: 28px; }
 @media (max-width: 900px) { .ipo-grid { grid-template-columns: 1fr; } .iv3 { margin-top: 0; } }
 .gallery .wrap.gallery-head { max-width: var(--wrap); }
-
-/* All eleven seats have full profiles */
-#rolesGrid .role:nth-child(8) { grid-column: span 4; background: var(--red); border-color: var(--red); color: var(--white); }
-#rolesGrid .role:nth-child(9) { grid-column: span 4; }
-#rolesGrid .role:nth-child(10) { grid-column: span 4; background: var(--gray-1); border-color: var(--gray-1); }
-#rolesGrid .role:nth-child(11) { grid-column: span 12; background: var(--ink); border-color: var(--ink); color: var(--white); min-height: 280px; }
-@media (max-width: 900px) { #rolesGrid .role:nth-child(n) { grid-column: auto; } }
 
 /* Shown on a public address until the backend is connected */
 .closed-note { text-align: left; }
