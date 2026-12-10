@@ -44,7 +44,7 @@ echo "Executing Leadership deployment..."
 
 sudo chmod +x "\${RELEASE_ROOT}/${DEPLOY_SCRIPT}"
 
-sudo "\${RELEASE_ROOT}/${DEPLOY_SCRIPT}" \
+sudo /bin/bash "\${RELEASE_ROOT}/${DEPLOY_SCRIPT}" \
     "\${IMAGE_REF}" "\${COMMIT_SHA}"
 
 echo "K8S_DEPLOY_SUCCESS_MARKER"
