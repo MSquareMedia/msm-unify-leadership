@@ -1,31 +1,33 @@
+
 name: CI/CD — Build & Deploy — MSM-Unify-Leadership-Careers
 
 on:
   push:
     branches:
-      - main       # production
+      - main
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
-  id-token: write  # Critical: required for Azure OIDC federated token exchange
-  contents: read   # Checkout source
-  packages: write  # Push to ghcr.io
+  id-token: write
+  contents: read
+  packages: write
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  # ─────────────────────────────────────────────────────────────────────────
+  # ============================================================
   # JOB 1 — Validate & Test Build
-  # ─────────────────────────────────────────────────────────────────────────
+  # ============================================================
   validate:
     name: 🧪 Validate & Test Build
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -41,19 +43,19 @@ jobs:
 
       - name: Validate build generator
         run: |
-          # Executes build/build.py to verify roles.json, gallery.json, and OG generation
           python build/build.py
 
       - name: Validate JavaScript syntax
         run: |
           node --check app.js config.js
 
-  # ─────────────────────────────────────────────────────────────────────────
-  # SECURITY SCAN 1 — Gitleaks (Secrets)
-  # ─────────────────────────────────────────────────────────────────────────
+  # ============================================================
+  # SECURITY SCAN 1 — Gitleaks
+  # ============================================================
   gitleaks:
     name: 🔑 Gitleaks (Secrets)
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -69,12 +71,13 @@ jobs:
           gitleaks detect --source=. --config=.gitleaks.toml --verbose --redact || gitleaks detect --source=. --verbose --redact
         continue-on-error: true
 
-  # ─────────────────────────────────────────────────────────────────────────
-  # SECURITY SCAN 2 — Trivy (Vulnerabilities)
-  # ─────────────────────────────────────────────────────────────────────────
+  # ============================================================
+  # SECURITY SCAN 2 — Trivy
+  # ============================================================
   trivy:
     name: 🛡️ Trivy (Vulnerabilities)
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -88,16 +91,18 @@ jobs:
           format: "table"
           severity: "CRITICAL,HIGH"
 
-  # ─────────────────────────────────────────────────────────────────────────
-  # JOB 2 — Build & Push Docker image to GHCR
-  # ─────────────────────────────────────────────────────────────────────────
+  # ============================================================
+  # JOB 2 — Build & Push Docker Image to GHCR
+  # ============================================================
   build:
     name: 🐳 Build & Push Image
     runs-on: ubuntu-latest
     needs: validate
+
     outputs:
       image_tag: ${{ steps.meta.outputs.tags }}
       short_sha: ${{ steps.sha.outputs.short }}
+      image_digest: ${{ steps.build_push.outputs.digest }}
 
     steps:
       - name: Checkout source
@@ -136,6 +141,7 @@ jobs:
             org.opencontainers.image.vendor=MSquareMedia
 
       - name: Build and push
+        id: build_push
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -150,30 +156,28 @@ jobs:
           cache-to: type=gha,mode=max
           platforms: linux/amd64
 
-  # ─────────────────────────────────────────────────────────────────────────
-  # JOB 3 — Deploy to Azure Linux VM via Azure OIDC & Run Command
-  # ─────────────────────────────────────────────────────────────────────────
+  # ============================================================
+  # JOB 3 — Deploy to Existing Kubernetes Cluster
+  # ============================================================
   deploy:
-    name: 🚀 Deploy to Azure VM
+    name: 🚀 Deploy to Kubernetes
     runs-on: ubuntu-latest
     needs: build
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 20
 
     environment:
-      name: ${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}
-      url: ${{ vars.APP_URL }}
+      name: production
+      url: ${{ vars.APP_URL || 'https://www.msmunify.com/hirethenextleadership/' }}
+
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
-      - name: Lowercase image name
-        run: echo "IMAGE_NAME=$(echo '${{ env.IMAGE_NAME }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Set deploy image tag
-        id: tag
-        run: |
-          SHORT_SHA="${{ needs.build.outputs.short_sha }}"
-          echo "image=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-
-      # ── Step 1: Azure OIDC Login ─────────────────────────────────────────
       - name: Azure Login via OIDC
         uses: azure/login@v2
         with:
@@ -181,182 +185,75 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      # ── Step 2: Prepare Deployment Script ────────────────────────────────
-      - name: Generate Blue/Green Script
-        id: script
+      - name: Deploy to Kubernetes cluster
         env:
-          IMAGE: ${{ steps.tag.outputs.image }}
-          REGISTRY: ${{ env.REGISTRY }}
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          IMAGE_DIGEST: ${{ needs.build.outputs.image_digest }}
+          K8S_VM_NAME: ${{ vars.K8S_VM_NAME }}
+          K8S_RESOURCE_GROUP: ${{ vars.K8S_RESOURCE_GROUP }}
         run: |
-          cat << 'EOF' > deploy.sh
-          #!/usr/bin/env bash
           set -euo pipefail
 
-          # Trap errors to notify CI runner
-          trap 'echo "###DEPLOY_RESULT:FAILED###"; exit 1' ERR
+          : "${K8S_VM_NAME:?Missing K8S_VM_NAME}"
+          : "${K8S_RESOURCE_GROUP:?Missing K8S_RESOURCE_GROUP}"
 
-          REGISTRY="__REGISTRY__"
-          IMAGE="__IMAGE__"
-          GHCR_USER="__GHCR_USER__"
-          GHCR_TOKEN="__GHCR_TOKEN__"
-
-          # Upstream file configured in host nginx
-          NGINX_UPSTREAM="/etc/nginx/conf.d/msm-leadership-upstream.conf"
-
-          BLUE_PORT=8201
-          GREEN_PORT=8202
-          BLUE="msm-leadership-blue"
-          GREEN="msm-leadership-green"
-          DRAIN_SECONDS=15
-
-          run_container() {
-            docker run -d \
-              --name "$1" \
-              --restart unless-stopped \
-              --memory 512m \
-              --cpus 0.5 \
-              -p "127.0.0.1:$2:3000" \
-              "$IMAGE"
-          }
-
-          echo "▶ Authenticating to GHCR..."
-          echo "$GHCR_TOKEN" | docker login "$REGISTRY" --username "$GHCR_USER" --password-stdin
-
-          echo "▶ Pulling image: $IMAGE"
-          docker pull "$IMAGE"
-
-          # Determine active / idle slot
-          if docker ps --filter "name=${BLUE}" --filter "status=running" -q | grep -q .; then
-            ACTIVE_NAME="$BLUE"; ACTIVE_PORT=$BLUE_PORT
-            NEW_NAME="$GREEN";   NEW_PORT=$GREEN_PORT
-            echo "▶ Active slot: blue → deploying to: green (port $GREEN_PORT)"
-          elif docker ps --filter "name=${GREEN}" --filter "status=running" -q | grep -q .; then
-            ACTIVE_NAME="$GREEN"; ACTIVE_PORT=$GREEN_PORT
-            NEW_NAME="$BLUE";     NEW_PORT=$BLUE_PORT
-            echo "▶ Active slot: green → deploying to: blue (port $BLUE_PORT)"
-          else
-            ACTIVE_NAME=""
-            NEW_NAME="$BLUE"; NEW_PORT=$BLUE_PORT
-            echo "▶ No active slot — bootstrapping blue (port $BLUE_PORT)"
-          fi
-
-          # Clean target container slot
-          docker stop "$NEW_NAME" 2>/dev/null || true
-          docker rm   "$NEW_NAME" 2>/dev/null || true
-
-          echo "▶ Starting $NEW_NAME on internal port $NEW_PORT..."
-          run_container "$NEW_NAME" "$NEW_PORT"
-
-          # Health-check the container internally before switching traffic
-          echo "▶ Health-checking $NEW_NAME..."
-          HEALTHY=false
-          for i in $(seq 1 15); do
-            STATUS=$(curl -o /dev/null -s -w "%{http_code}" "http://127.0.0.1:${NEW_PORT}/api/health" || true)
-            echo "  Attempt $i/15 — HTTP $STATUS"
-            if [ "$STATUS" = "200" ]; then
-              HEALTHY=true
-              echo "✅ $NEW_NAME is healthy"
-              break
-            fi
-            sleep 2
-          done
-
-          if [ "$HEALTHY" != "true" ]; then
-            echo "❌ Health check failed — rolling back"
-            docker stop "$NEW_NAME" 2>/dev/null || true
-            docker rm   "$NEW_NAME" 2>/dev/null || true
-            echo "###DEPLOY_RESULT:FAILED###"
+          if [[ ! "${IMAGE_DIGEST}" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Invalid image digest."
             exit 1
           fi
 
-          # Switch host Nginx upstream (atomic reload)
-          echo "▶ Switching nginx upstream → port $NEW_PORT"
-          mkdir -p "$(dirname "$NGINX_UPSTREAM")"
-          printf 'upstream leadership_careers_app {\n    server 127.0.0.1:%s;\n}\n' "$NEW_PORT" > "$NGINX_UPSTREAM"
+          IMAGE_REF="ghcr.io/msquaremedia/msm-unify-leadership@${IMAGE_DIGEST}"
+          COMMIT_SHA="${GITHUB_SHA}"
 
-          NGINX_SITE="/etc/nginx/conf.d/msm-leadership-site.conf"
-          if [ ! -s "$NGINX_SITE" ]; then
-            echo "▶ Writing missing site vhost config to $NGINX_SITE..."
-            printf '%s\n' \
-              'server {' \
-              '    listen 80;' \
-              '    server_name www.msmunify.com msmunify.com;' \
-              '    location /hirethenextleadership {' \
-              '        proxy_pass http://leadership_careers_app;' \
-              '        proxy_http_version 1.1;' \
-              '        proxy_set_header Host $host;' \
-              '        proxy_set_header X-Real-IP $remote_addr;' \
-              '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;' \
-              '        proxy_set_header X-Forwarded-Proto https;' \
-              '    }' \
-              '    location / {' \
-              '        proxy_pass http://leadership_careers_app;' \
-              '        proxy_http_version 1.1;' \
-              '        proxy_set_header Host $host;' \
-              '        proxy_set_header X-Real-IP $remote_addr;' \
-              '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;' \
-              '        proxy_set_header X-Forwarded-Proto https;' \
-              '    }' \
-              '}' > "$NGINX_SITE"
+          echo "========================================"
+          echo "Leadership Kubernetes Deployment"
+          echo "Image: ${IMAGE_REF}"
+          echo "Target VM: ${K8S_VM_NAME}"
+          echo "Resource Group: ${K8S_RESOURCE_GROUP}"
+          echo "========================================"
+
+          # Validate deployment scripts
+          bash -n scripts/deploy-leadership-k8s.sh
+          bash -n scripts/build-remote-payload-leadership.sh
+
+          # Generate Azure Run Command payload
+          bash scripts/build-remote-payload-leadership.sh \
+            /tmp/invoke_leadership_deploy.sh
+
+          bash -n /tmp/invoke_leadership_deploy.sh
+
+          # Execute on existing Kubernetes control-plane VM
+          OUTPUT=$(az vm run-command invoke \
+            --resource-group "${K8S_RESOURCE_GROUP}" \
+            --name "${K8S_VM_NAME}" \
+            --command-id RunShellScript \
+            --scripts "@/tmp/invoke_leadership_deploy.sh" \
+            --parameters \
+              "arg1=${IMAGE_REF}" \
+              "arg2=${COMMIT_SHA}" \
+            --output json)
+
+          echo "${OUTPUT}"
+
+          # Verify Azure Run Command provisioning
+          if ! jq -e \
+            '.value | any(.code == "ProvisioningState/succeeded")' \
+            <<< "${OUTPUT}" >/dev/null; then
+            echo "::error::Azure Run Command failed."
+            exit 1
           fi
 
-          nginx -t
-          nginx -s reload
-          echo "✅ nginx reloaded — traffic routed to $NEW_NAME"
-
-          # Drain in-flight connections
-          echo "▶ Draining in-flight requests ($DRAIN_SECONDS s)..."
-          sleep "$DRAIN_SECONDS"
-
-          if [ -n "$ACTIVE_NAME" ]; then
-            echo "▶ Stopping old slot: $ACTIVE_NAME"
-            docker stop "$ACTIVE_NAME" 2>/dev/null || true
-            docker rm   "$ACTIVE_NAME" 2>/dev/null || true
+          # Verify Kubernetes deployment success
+          if ! grep -q 'K8S_DEPLOY_SUCCESS_MARKER' \
+            <<< "${OUTPUT}"; then
+            echo "::error::Kubernetes deployment failed."
+            exit 1
           fi
 
-          echo "▶ Pruning unused docker images..."
-          docker image prune -f
+          echo "Leadership Kubernetes deployment successful."
 
-          echo "✅ Zero-downtime deployment complete:"
-          docker ps --filter "name=msm-leadership" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
-          echo "###DEPLOY_RESULT:SUCCESS###"
-          EOF
-
-          # Substitute variables securely
-          sed -i "s|__REGISTRY__|${REGISTRY}|g" deploy.sh
-          sed -i "s|__IMAGE__|${IMAGE}|g" deploy.sh
-          sed -i "s|__GHCR_USER__|${GHCR_USER}|g" deploy.sh
-          sed -i "s|__GHCR_TOKEN__|${GHCR_TOKEN}|g" deploy.sh
-
-      # ── Step 3: Execute on VM via Azure Run Command ───────────────────────
-      - name: Deploy via Azure Run Command
-        uses: azure/cli@v2
-        with:
-          inlineScript: |
-            echo "▶ Sending deployment script to Azure VM: ${{ secrets.AZURE_VM_NAME }}..."
-            
-            RESPONSE=$(az vm run-command invoke \
-              --resource-group "${{ secrets.AZURE_RESOURCE_GROUP }}" \
-              --name "${{ secrets.AZURE_VM_NAME }}" \
-              --command-id RunShellScript \
-              --scripts @deploy.sh \
-              --output json)
-
-            # Extract formatted stdout/stderr from JSON
-            MESSAGE=$(echo "$RESPONSE" | jq -r '.value[0].message // ""')
-            echo "$MESSAGE"
-
-            # Check for success token
-            if ! echo "$MESSAGE" | grep -q "###DEPLOY_RESULT:SUCCESS###"; then
-              echo "::error::Deployment failed on Azure VM!"
-              exit 1
-            fi
-
-  # ─────────────────────────────────────────────────────────────────────────
+  # ============================================================
   # JOB 4 — Health Check
-  # ─────────────────────────────────────────────────────────────────────────
+  # ============================================================
   healthcheck:
     name: 🩺 Health Check
     runs-on: ubuntu-latest
@@ -368,14 +265,19 @@ jobs:
         run: |
           TARGET_URL="${{ vars.APP_URL || secrets.APP_URL || 'https://www.msmunify.com/hirethenextleadership/' }}"
           echo "Checking $TARGET_URL ..."
+
           for i in $(seq 1 12); do
             STATUS=$(curl -o /dev/null -s -w "%{http_code}" -L "$TARGET_URL" || true)
+
             echo "Attempt $i — HTTP $STATUS"
+
             if [ "$STATUS" = "200" ] || [ "$STATUS" = "301" ] || [ "$STATUS" = "302" ]; then
               echo "✅ Public endpoint is online and healthy!"
               exit 0
             fi
+
             sleep 5
           done
+
           echo "❌ Endpoint failed to respond with 200 within 60 s"
           exit 1
